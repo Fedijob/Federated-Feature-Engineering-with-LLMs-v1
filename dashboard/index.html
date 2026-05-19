@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM-Driven Federated Feature Engineering</title>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,700;0,900;1,400&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+:root {
+  --bg:       #080a0f;
+  --surface:  #0e1118;
+  --surface2: #131720;
+  --border:   #1c2133;
+  --accent:   #4a90d9;
+  --red:      #d95f4a;
+  --gold:     #c8a84b;
+  --green:    #3ecf8e;
+  --text:     #dde2ee;
+  --muted:    #4e5668;
+  --fhead:    'Playfair Display', serif;
+  --fmono:    'JetBrains Mono', monospace;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--fmono);
+  font-size: 12px;
+  min-height: 100vh;
+}
+
+/* ── HEADER ── */
+header {
+  padding: 28px 44px 22px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.h-title {
+  font-family: var(--fhead);
+  font-size: 26px;
+  font-weight: 900;
+  line-height: 1.15;
+  letter-spacing: -0.3px;
+}
+.h-title em { font-style: italic; color: var(--gold); font-weight: 400; }
+
+.h-sub {
+  margin-top: 5px;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.h-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+
+.tag {
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+#runBtn {
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  font-family: var(--fmono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 9px 22px;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.15s;
+  position: relative;
+  overflow: hidden;
+}
+#runBtn:hover:not(:disabled) { background: #3a7fcf; transform: translateY(-1px); }
+#runBtn:disabled { background: var(--muted); cursor: not-allowed; }
+#runBtn.running::after {
+  content: '';
+  position: absolute;
+  bottom: 0; left: -100%;
+  width: 100%; height: 2px;
+  background: var(--gold);
+  animation: sweep 1.6s linear infinite;
+}
+@keyframes sweep { to { left: 100%; } }
+
+/* ── LAYOUT ── */
+main { padding: 28px 44px; display: flex; flex-direction: column; gap: 22px; }
+
+.row  { display: grid; gap: 20px; }
+.r3   { grid-template-columns: repeat(3, 1fr); }
+.r2   { grid-template-columns: 1fr 1fr; }
+.r21  { grid-template-columns: 2fr 1fr; }
+
+/* ── METRIC CARDS ── */
+.mcard {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid transparent;
+  padding: 18px 20px;
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity 0.45s ease, transform 0.45s ease;
+}
+.mcard.show { opacity: 1; transform: translateY(0); }
+.mcard.c-blue  { border-left-color: var(--accent); }
+.mcard.c-red   { border-left-color: var(--red); }
+.mcard.c-green { border-left-color: var(--green); }
+
+.mc-label {
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.mc-main {
+  font-size: 30px;
+  font-weight: 400;
+  letter-spacing: -1px;
+  line-height: 1;
+}
+.c-blue  .mc-main { color: var(--accent); }
+.c-red   .mc-main { color: var(--red); }
+.c-green .mc-main { color: var(--green); }
+
+.mc-subs {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 12px;
+}
+.mc-sub { font-size: 10px; color: var(--muted); }
+.mc-sub b { color: var(--text); font-weight: 400; }
+
+/* ── PANEL ── */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.panel-hd {
+  padding: 11px 18px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.panel-hd-title {
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.panel-body { padding: 18px; }
+
+.chart-wrap { position: relative; height: 220px; }
+
+/* ── LOG TERMINAL ── */
+#logBox {
+  background: #060810;
+  border: 1px solid var(--border);
+  height: 100%;
+  min-height: 300px;
+  overflow-y: auto;
+  padding: 14px 16px;
+  font-size: 11px;
+  line-height: 1.75;
+}
+#logBox::-webkit-scrollbar { width: 3px; }
+#logBox::-webkit-scrollbar-thumb { background: var(--border); }
+
+.ll { display: block; }
+.ll-ok    { color: var(--green); }
+.ll-warn  { color: var(--gold); }
+.ll-err   { color: var(--red); }
+.ll-plain { color: var(--muted); }
+.ll-head  { color: var(--text); }
+
+.log-idle { color: var(--muted); font-style: italic; }
+
+/* ── STATUS DOT ── */
+.sdot {
+  display: inline-block;
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+  margin-right: 7px;
+  vertical-align: middle;
+}
+.sdot.run  { background: var(--gold); animation: blink 0.9s infinite; }
+.sdot.done { background: var(--green); }
+@keyframes blink { 50% { opacity: 0.2; } }
+
+/* ── COMPARISON TABLE ── */
+.ctable { width: 100%; border-collapse: collapse; }
+.ctable th {
+  font-size: 9px; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--muted);
+  padding: 0 10px 10px; border-bottom: 1px solid var(--border);
+  text-align: right;
+}
+.ctable th:first-child { text-align: left; }
+.ctable td {
+  padding: 9px 10px;
+  border-bottom: 1px solid #12161f;
+  font-size: 11px; text-align: right;
+}
+.ctable td:first-child { text-align: left; color: var(--muted); }
+.vb { color: var(--accent); }
+.ve { color: var(--red); }
+.vd-p { color: var(--green); }
+.vd-n { color: var(--red); }
+
+/* ── FEATURES TABLE ── */
+.ftable { width: 100%; border-collapse: collapse; }
+.ftable th {
+  font-size: 9px; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--muted);
+  padding: 0 0 10px; border-bottom: 1px solid var(--border);
+}
+.ftable th:first-child { text-align: left; }
+.ftable th:not(:first-child) { text-align: center; }
+.ftable td {
+  padding: 7px 0;
+  border-bottom: 1px solid #12161f;
+  font-size: 11px;
+}
+.ft-name { color: var(--text); }
+.ft-expr {
+  font-size: 10px; color: var(--muted);
+  display: block; margin-top: 1px;
+  white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; max-width: 240px;
+}
+.ft-cid { text-align: center; color: var(--muted); }
+.ft-bar { padding: 7px 8px; }
+.bar-track { background: var(--border); height: 3px; border-radius: 2px; overflow: hidden; }
+.bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--gold));
+  border-radius: 2px;
+  width: 0;
+  transition: width 1s ease;
+}
+
+.placeholder {
+  text-align: center; color: var(--muted);
+  font-style: italic; padding: 32px 0; font-size: 11px;
+}
+
+/* ── FOOTER ── */
+footer {
+  border-top: 1px solid var(--border);
+  padding: 13px 44px;
+  display: flex; justify-content: space-between;
+  font-size: 9px; letter-spacing: 0.08em;
+  color: var(--muted); text-transform: uppercase;
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <div class="h-title">LLM-Driven <em>Federated</em> Feature Engineering</div>
+    <div class="h-sub">Adult Income Dataset &nbsp;·&nbsp; FedAvg &nbsp;·&nbsp; Non-IID Split &nbsp;·&nbsp; 5 Clients &nbsp;·&nbsp; 10 Rounds</div>
+  </div>
+  <div class="h-right">
+    <span class="tag">Python 3.11</span>
+    <span class="tag">OpenAI GPT</span>
+    <span class="tag">PyTorch</span>
+    <button id="runBtn" onclick="runExperiment()">▶ Run Experiment</button>
+  </div>
+</header>
+
+<main>
+
+  <!-- Metric cards -->
+  <div class="row r3">
+    <div class="mcard c-blue" id="mc0">
+      <div class="mc-label">FedAvg Baseline · Final Round</div>
+      <div class="mc-main" id="b-acc">—</div>
+      <div class="mc-subs">
+        <div class="mc-sub">F1 &nbsp;<b id="b-f1">—</b></div>
+        <div class="mc-sub">AUC &nbsp;<b id="b-auc">—</b></div>
+      </div>
+    </div>
+    <div class="mcard c-red" id="mc1">
+      <div class="mc-label">LLM-Enhanced FL · Final Round</div>
+      <div class="mc-main" id="e-acc">—</div>
+      <div class="mc-subs">
+        <div class="mc-sub">F1 &nbsp;<b id="e-f1">—</b></div>
+        <div class="mc-sub">AUC &nbsp;<b id="e-auc">—</b></div>
+      </div>
+    </div>
+    <div class="mcard c-green" id="mc2">
+      <div class="mc-label">Δ Improvement (LLM vs Baseline)</div>
+      <div class="mc-main" id="d-acc">—</div>
+      <div class="mc-subs">
+        <div class="mc-sub">ΔF1 &nbsp;<b id="d-f1">—</b></div>
+        <div class="mc-sub">ΔAUC &nbsp;<b id="d-auc">—</b></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Charts -->
+  <div class="row r2">
+    <div class="panel">
+      <div class="panel-hd">
+        <span class="panel-hd-title">Test Accuracy per Round</span>
+        <span class="tag" id="acc-badge">—</span>
+      </div>
+      <div class="panel-body">
+        <div class="chart-wrap"><canvas id="accChart"></canvas></div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-hd">
+        <span class="panel-hd-title">F1 Score per Round</span>
+        <span class="tag" id="f1-badge">—</span>
+      </div>
+      <div class="panel-body">
+        <div class="chart-wrap"><canvas id="f1Chart"></canvas></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom row: tables + log -->
+  <div class="row r21">
+    <div style="display:flex;flex-direction:column;gap:20px;">
+
+      <!-- Comparison table -->
+      <div class="panel">
+        <div class="panel-hd">
+          <span class="panel-hd-title">Metric Comparison</span>
+        </div>
+        <div class="panel-body" id="cmp-body">
+          <p class="placeholder">Run the experiment to see results.</p>
+        </div>
+      </div>
+
+      <!-- Selected features -->
+      <div class="panel">
+        <div class="panel-hd">
+          <span class="panel-hd-title">LLM-Selected Features</span>
+          <span class="tag" id="feat-count">—</span>
+        </div>
+        <div class="panel-body" id="feat-body">
+          <p class="placeholder">No features selected yet.</p>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Log terminal -->
+    <div class="panel" style="display:flex;flex-direction:column;">
+      <div class="panel-hd">
+        <span class="panel-hd-title">
+          <span class="sdot" id="sdot"></span>Experiment Log
+        </span>
+        <span id="stext" style="font-size:9px;letter-spacing:0.1em;text-transform:uppercase;color:var(--muted);">IDLE</span>
+      </div>
+      <div id="logBox" style="flex:1;">
+        <span class="log-idle">Waiting for experiment to start…</span>
+      </div>
+    </div>
+  </div>
+
+</main>
+
+<footer>
+  <span>LLM-Driven Federated Feature Engineering · Academic Project</span>
+  <span id="clock">—</span>
+</footer>
+
+<script>
+// ── Charts ──────────────────────────────────────────
+let accChart, f1Chart;
+
+const SCALE = {
+  ticks: { color:'#4e5668', font:{ family:'JetBrains Mono', size:9 } },
+  grid:  { color:'#1c2133' }
+};
+const LEGEND = {
+  labels: { color:'#4e5668', font:{ family:'JetBrains Mono', size:9 }, boxWidth:10, padding:14 }
+};
+
+function mkDataset(label, color) {
+  return {
+    label, borderColor: color, backgroundColor: color+'18',
+    borderWidth:2, pointRadius:3, pointBackgroundColor:color,
+    tension:0.3, fill:false, data:[]
+  };
+}
+
+function initCharts() {
+  const opts = {
+    responsive:true, maintainAspectRatio:false,
+    plugins:{ legend: LEGEND },
+    scales:{ x: SCALE, y: SCALE }
+  };
+  accChart = new Chart(document.getElementById('accChart'), {
+    type:'line',
+    data:{ labels:[], datasets:[mkDataset('FedAvg Baseline','#4a90d9'), mkDataset('LLM-Enhanced','#d95f4a')] },
+    options: opts
+  });
+  f1Chart = new Chart(document.getElementById('f1Chart'), {
+    type:'line',
+    data:{ labels:[], datasets:[mkDataset('FedAvg Baseline','#4a90d9'), mkDataset('LLM-Enhanced','#d95f4a')] },
+    options: opts
+  });
+}
+
+// ── Helpers ─────────────────────────────────────────
+const f4 = v => (v != null ? v.toFixed(4) : '—');
+const fd = v => (v >= 0 ? '+' : '') + v.toFixed(4);
+
+// ── Update UI ────────────────────────────────────────
+function renderMetrics(b, e) {
+  const bf = b[b.length-1], ef = e[e.length-1];
+
+  document.getElementById('b-acc').textContent = f4(bf.accuracy);
+  document.getElementById('b-f1').textContent  = f4(bf.f1);
+  document.getElementById('b-auc').textContent = f4(bf.auc);
+
+  document.getElementById('e-acc').textContent = f4(ef.accuracy);
+  document.getElementById('e-f1').textContent  = f4(ef.f1);
+  document.getElementById('e-auc').textContent = f4(ef.auc);
+
+  const da = ef.accuracy - bf.accuracy;
+  const df = ef.f1 - bf.f1;
+  const du = ef.auc - bf.auc;
+
+  document.getElementById('d-acc').textContent = fd(da);
+  document.getElementById('d-f1').textContent  = fd(df);
+  document.getElementById('d-auc').textContent = fd(du);
+
+  // comparison table
+  const rows = [
+    ['Accuracy', bf.accuracy, ef.accuracy, da],
+    ['F1 Score', bf.f1,       ef.f1,       df],
+    ['AUC-ROC',  bf.auc,      ef.auc,      du],
+  ];
+  document.getElementById('cmp-body').innerHTML = `
+    <table class="ctable">
+      <thead><tr><th>Metric</th><th>Baseline</th><th>Enhanced</th><th>Δ</th></tr></thead>
+      <tbody>${rows.map(([m,bv,ev,dv]) => `
+        <tr>
+          <td>${m}</td>
+          <td class="vb">${f4(bv)}</td>
+          <td class="ve">${f4(ev)}</td>
+          <td class="${dv>=0?'vd-p':'vd-n'}">${fd(dv)}</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>`;
+
+  // animate cards
+  ['mc0','mc1','mc2'].forEach((id,i) =>
+    setTimeout(() => document.getElementById(id).classList.add('show'), i*100));
+}
+
+function renderCharts(b, e) {
+  const labels = b.map((_,i) => `R${i+1}`);
+  accChart.data.labels = labels;
+  accChart.data.datasets[0].data = b.map(r=>r.accuracy);
+  accChart.data.datasets[1].data = e.map(r=>r.accuracy);
+  accChart.update();
+
+  f1Chart.data.labels = labels;
+  f1Chart.data.datasets[0].data = b.map(r=>r.f1);
+  f1Chart.data.datasets[1].data = e.map(r=>r.f1);
+  f1Chart.update();
+
+  document.getElementById('acc-badge').textContent = `${labels.length} rounds`;
+  document.getElementById('f1-badge').textContent  = `${labels.length} rounds`;
+}
+
+function renderFeatures(feats) {
+  if (!feats || !feats.length) return;
+  document.getElementById('feat-count').textContent = `${feats.length} selected`;
+
+  // features may have total_score or not — handle both
+  const hasScore = feats.some(f => f.total_score != null);
+  const maxScore = hasScore ? Math.max(...feats.map(f=>f.total_score||0)) : 1;
+
+  document.getElementById('feat-body').innerHTML = `
+    <table class="ftable">
+      <thead>
+        <tr>
+          <th>Feature / Expression</th>
+          <th>Client</th>
+          ${hasScore ? '<th>Score</th><th style="width:90px"></th>' : ''}
+        </tr>
+      </thead>
+      <tbody>${feats.map(f => {
+        const name  = f.name || '—';
+        const expr  = f.expression || '';
+        const cid   = f.client_id != null ? `C${f.client_id}` : '—';
+        const score = f.total_score != null ? f.total_score.toFixed(4) : '';
+        const pct   = hasScore && maxScore > 0
+                        ? ((f.total_score||0)/maxScore*100).toFixed(1)
+                        : '0';
+        return `<tr>
+          <td>
+            <span class="ft-name">${name}</span>
+            <span class="ft-expr">${expr}</span>
+          </td>
+          <td class="ft-cid">${cid}</td>
+          ${hasScore ? `
+          <td style="text-align:center;color:var(--gold)">${score}</td>
+          <td class="ft-bar">
+            <div class="bar-track">
+              <div class="bar-fill" style="width:${pct}%"></div>
+            </div>
+          </td>` : ''}
+        </tr>`;
+      }).join('')}</tbody>
+    </table>`;
+}
+
+// ── Log ──────────────────────────────────────────────
+let lastCount = 0;
+
+function classLine(l) {
+  if (l.includes('✅'))                          return 'll-ok';
+  if (l.includes('⚠️') || l.includes('WARNING')) return 'll-warn';
+  if (l.includes('ERROR') || l.includes('Traceback')) return 'll-err';
+  if (l.includes('═') || l.includes('╔') || l.includes('║')) return 'll-head';
+  return 'll-plain';
+}
+
+function appendLog(lines) {
+  if (!lines.length || lines.length === lastCount) return;
+  const box  = document.getElementById('logBox');
+  const newL = lines.slice(lastCount);
+  lastCount  = lines.length;
+
+  if (lastCount === newL.length) box.innerHTML = '';
+
+  newL.forEach(l => {
+    const s = document.createElement('span');
+    s.className = 'll ' + classLine(l);
+    s.textContent = l;
+    box.appendChild(s);
+    box.appendChild(document.createTextNode('\n'));
+  });
+  box.scrollTop = box.scrollHeight;
+}
+
+// ── Polling ──────────────────────────────────────────
+let poller = null;
+
+async function pollStatus() {
+  try {
+    const d = await fetch('/api/status').then(r=>r.json());
+    const dot  = document.getElementById('sdot');
+    const txt  = document.getElementById('stext');
+    const btn  = document.getElementById('runBtn');
+
+    if (d.running) {
+      dot.className = 'sdot run';
+      txt.textContent = 'RUNNING';
+      btn.disabled = true;
+      btn.classList.add('running');
+    } else {
+      dot.className = 'sdot done';
+      txt.textContent = 'COMPLETE';
+      btn.disabled = false;
+      btn.classList.remove('running');
+      btn.textContent = '↺ Re-run';
+      if (poller) { clearInterval(poller); poller = null; }
+      loadResults();
+    }
+    appendLog(d.log);
+  } catch(e) { console.error(e); }
+}
+
+async function loadResults() {
+  try {
+    const d = await fetch('/api/results').then(r=>r.json());
+    if (d.has_results) {
+      renderMetrics(d.baseline, d.enhanced);
+      renderCharts(d.baseline, d.enhanced);
+      renderFeatures(d.selected_features);
+    }
+  } catch(e) { console.error(e); }
+}
+
+async function runExperiment() {
+  lastCount = 0;
+  document.getElementById('logBox').innerHTML = '';
+  document.getElementById('sdot').className = 'sdot run';
+  document.getElementById('stext').textContent = 'STARTING';
+  document.getElementById('runBtn').disabled = true;
+  try {
+    await fetch('/api/run', { method:'POST' });
+    poller = setInterval(pollStatus, 1000);
+    pollStatus();
+  } catch(e) {
+    alert('Could not reach Flask server. Is app.py running?');
+    document.getElementById('runBtn').disabled = false;
+  }
+}
+
+// ── Clock ────────────────────────────────────────────
+function tick() {
+  document.getElementById('clock').textContent = new Date().toLocaleString();
+}
+
+// ── Init ─────────────────────────────────────────────
+initCharts();
+loadResults();
+tick();
+setInterval(tick, 1000);
+</script>
+</body>
+</html>
